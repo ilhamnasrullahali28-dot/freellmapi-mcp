@@ -1,0 +1,50 @@
+name: CI - Test MCP OAuth Server
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    name: Syntax & OAuth Endpoint Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check oauth.mjs
+          node --check server.mjs
+
+      - name: Run OAuth & MCP Integration Test
+        env:
+          FREELLMAPI_KEY: "test-key-ci"
+          OAUTH_PASSWORD: "test-password-ci"
+          APP_URL: "http://localhost:8787"
+          PORT: "8787"
+        run: |
+          node server.mjs &
+          SERVER_PID=$!
+          sleep 2
+
+          curl -sf http://localhost:8787/ | grep -q '"oauth":true'
+          curl -sf http://localhost:8787/.well-known/oauth-protected-resource | grep -q 'authorization_servers'
+          curl -sf http://localhost:8787/.well-known/oauth-authorization-server | grep -q 'authorization_endpoint'
+
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8787/mcp)
+          if [ "$STATUS" != "401" ]; then
+            echo "Expected 401 Unauthorized on /mcp without token, got $STATUS"
+            exit 1
+          fi
+
+          kill $SERVER_PID
+          echo "Semua pengujian OAuth & MCP berhasil!"
